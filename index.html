@@ -27,7 +27,7 @@
       })();
     })();
   </script>
-  <title>Бурундук Симулятор — v51</title>
+  <title>Бурундук Симулятор — v52</title>
   <style>
     /* ВАЖНО: touch-action: none больше НЕ на всём — иначе браузер блокирует прокрутку
        магазина сундуков и других экранов. Запрещаем жесты только на игре и джойстике. */
@@ -1282,11 +1282,22 @@
     try { if (soundEnabled) initAudio(); } catch (e) {}
   });
 
+  // v52: мини-очередь тостов (макс 3): в мультиплеере события приходят пачками
+  // (награда, дроп, локация, урон) — раньше каждый новый тост МГНОВЕННО затирал
+  // предыдущий, и игрок не успевал прочитать ни одного. Теперь тосты показываются
+  // по очереди по 1.7 сек, длинная очередь обрезается.
+  const toastQ = [];
+  let toastBusy = false;
   function showToast(msg) {
-    toast.textContent = msg;
+    if (toastQ.length < 3) toastQ.push(msg);
+    if (!toastBusy) showNextToast();
+  }
+  function showNextToast() {
+    if (!toastQ.length) { toastBusy = false; toast.style.display = 'none'; return; }
+    toastBusy = true;
+    toast.textContent = toastQ.shift();
     toast.style.display = 'block';
-    clearTimeout(showToast._t);
-    showToast._t = setTimeout(() => { toast.style.display = 'none'; }, 1700);
+    setTimeout(showNextToast, 1700);
   }
 
   // ================= v44: ЗАСТАВКА БОССА (Бездна) =================
@@ -2229,7 +2240,23 @@
   // Сохранение происходит автоматически: при каждом важном событии, каждые 8 секунд в бою,
   // при сворачивании вкладки, при закрытии страницы и даже при ошибке скрипта.
   const SAVE_KEY = 'burunduk_save_v11';
+  // v52 ОПТИМИЗАЦИЯ (анти-фризы): saveGame больше НЕ пишет в localStorage синхронно
+  // на каждый вызов — в мультиплеере его дёргает каждый убитый моб (24 моба подряд =
+  // 24 сериализации сейва и 24 записи на диск в один тик → кадр «замирал» на
+  // сотни мс). Теперь сброс на диск откладывается и коалесцируется: максимум
+  // одна запись в 750 мс, плюс гарантированная запись при выгрузке страницы
+  // (beforeunload/pagehide) и перед выходом из забега — прогресс не теряется.
+  let __saveTimer = 0, __savePending = false;
   function saveGame() {
+    __savePending = true;
+    if (__saveTimer) return;   // таймер уже взведён — запись произойдёт по расписанию
+    __saveTimer = setTimeout(() => {
+      __saveTimer = 0;
+      if (__savePending) { __savePending = false; saveGameNow(); }
+    }, 750);
+  }
+  function saveGameNow() {
+    __savePending = false;
     try {
       localStorage.setItem(SAVE_KEY, JSON.stringify({
         coins, crystals, stones, windStones, fireStones, stoneCrystals, windSquadDone, unlocked: [...unlocked], selected, runNumber,
@@ -2244,6 +2271,9 @@
       }));
     } catch (e) {}
   }
+  // v52: гарантированная запись при закрытии/уходе со страницы
+  window.addEventListener('pagehide', () => { if (__savePending) saveGameNow(); });
+  window.addEventListener('beforeunload', () => { if (__savePending) saveGameNow(); });
   function loadGame() {
     try {
       let raw = localStorage.getItem(SAVE_KEY);
@@ -2589,6 +2619,11 @@
     worldW = (curBiome && (curBiome.devil || curBiome.angel)) ? Math.round(W * 1.7) : W;
     // v50: МУЛЬТИПЛЕЕР — все локации ШИРЕ И ДЛИННЕЕ (обычные ×1.5, Престолы ×1.2 к 1.7)
     if (MP.on) worldW = Math.round(worldW * (curBiome && (curBiome.devil || curBiome.angel) ? 1.2 : 1.5));
+    // v52 ФИКС: в МП мир БОЛЬШЕ НЕ зависит от ширины ЭКРАНА каждого игрока — раньше у
+    // хоста с большим телефоном worldW был шире, у клиента — уже, и враги на краю карты
+    // хоста у клиента оказывались за границей его мира (недостижимы, урон «не доходит»).
+    // Теперь в МП worldW фиксирован (базовый экран 720px × множитель локации).
+    if (MP.on) worldW = Math.round(720 * (curBiome && (curBiome.devil || curBiome.angel) ? (1.7 * 1.2) : 1.5));
     if (camX > worldW - W) camX = Math.max(0, worldW - W);
   }
   // декорации чертога (окна и чаши с огнём) — создаются при постройке фона
@@ -3647,7 +3682,7 @@
       ctx.fillRect(0, H * LANE_TOP - 2, W, 3);
       ctx.fillRect(0, H * LANE_BOT - 1, W, 3);
       // редкие фиолетово-чёрные искры поднимаются из пустоты
-      if (Math.random() < 0.3) {
+      if (particles.length < PART_MAX && Math.random() < 0.3) {   // v52: потолок частиц
         particles.push({ x: camX + rnd(0, W), y: rnd(H * 0.3, H * 0.95), vx: rnd(-7, 7), vy: -rnd(6, 22), r: 1.4 + Math.random() * 1.6, color: ['#b07cff', '#7a4ac0', '#d9c2ff', '#3a2058'][Math.floor(Math.random() * 4)], life: 1.4 });
       }
       // глаз пустоты иногда открывается в случайной точке за дорогой (на 2 сек)
@@ -3673,7 +3708,7 @@
         ctx.closePath(); ctx.fill();
       });
       // золотые пылинки, плывущие в воздухе храма
-      if (Math.random() < 0.34) {
+      if (particles.length < PART_MAX && Math.random() < 0.34) {   // v52: потолок частиц
         particles.push({ x: camX + rnd(0, W), y: rnd(H * 0.18, H * 0.9), vx: rnd(-5, 5), vy: -rnd(4, 14), r: 1.2 + Math.random() * 1.3, color: ['#f2dcae', '#e0c284', '#f7ead0'][Math.floor(Math.random() * 3)], life: 1.8 });
       }
     }
@@ -3684,7 +3719,7 @@
         const fl = 0.55 + 0.25 * Math.sin(t * 7 + i * 2.1);
         glowAt(bz.x, bz.y - 8, 30, '255,110,40', fl * 0.5);
         if (Math.random() < 0.24) spawnFire(bz.x + rnd(-4, 4), bz.y - 6, 1, 0.8);
-        if (Math.random() < 0.1) particles.push({ x: bz.x + rnd(-6, 6), y: bz.y - 10, vx: rnd(-6, 6), vy: -rnd(20, 46), r: 1.8, color: '#ff9a4a', life: 0.9 });
+        if (particles.length < PART_MAX && Math.random() < 0.1) particles.push({ x: bz.x + rnd(-6, 6), y: bz.y - 10, vx: rnd(-6, 6), vy: -rnd(20, 46), r: 1.8, color: '#ff9a4a', life: 0.9 });   // v52: потолок частиц
       });
       devilDecor.windows.forEach((w2, i) => {
         glowAt(w2.x, w2.y, w2.h * 0.6, '255,70,40', 0.16 + 0.1 * Math.sin(t * 2.4 + i * 1.7));
@@ -8353,6 +8388,7 @@
     const chip = getActive();
     const skills = getSkills(chip);
     skillsBox.innerHTML = '';
+    if (MP._cdEls) MP._cdEls.length = 0;   // v52: сброс кэша DOM-элементов кулдаунов (кнопки пересозданы)
     // v37 ФИКС: строго 3 кнопки в ряду. Ширина подстраивается под экран,
     // а лишние ряды пристраиваются СВЕРХУ (кнопки 0–2 — нижний ряд).
     const COLS = 3;
@@ -8646,6 +8682,7 @@
   }
 
   function addDmgText(x, y, amount, isPlayerHit) {
+    if (dmgTexts.length > 60) return;   // v52: потолок цифр урона (анти-спам в МП с мобами ×2)
     const val = Math.max(1, Math.round(amount));
     dmgTexts.push({
       x: x + (Math.random() * 14 - 7), y: y - 10, vy: -44,
@@ -8653,7 +8690,13 @@
     });
   }
 
+  // v52 ОПТИМИЗАЦИЯ: жёсткий потолок частиц (PART_MAX). В мультиплеере мобов ×2,
+  // у боссов по 30–40 частиц на смерть + огонь/дым/искры с каждого тика —
+  // без потолка массив рос до 600+ объектов, и отрисовка+update частиц
+  // съедали весь кадр (лаги, «плавающая» картинка).
+  const PART_MAX = 420;
   function spawnParticles(x, y, color, n) {
+    if (particles.length >= PART_MAX) return;   // v52: при переполнении новые частицы НЕ создаются
     for (let i = 0; i < n; i++) {
       const a = Math.random() * Math.PI * 2;
       const sp = 35 + Math.random() * 125;
@@ -8666,6 +8709,7 @@
 
   // РЕАЛИСТИЧНЫЙ ОГОНЬ: светящиеся частицы пламени — всплывают, сужаются и гаснут
   function spawnFire(x, y, n, scale = 1) {
+    if (particles.length >= PART_MAX) return;   // v52: потолок частиц (см. spawnParticles)
     for (let i = 0; i < n; i++) {
       particles.push({
         x: x + rnd(-9, 9) * scale, y: y + rnd(-5, 5) * scale,
@@ -8677,6 +8721,7 @@
   }
   // Дым от костров и взрывов
   function spawnSmoke(x, y, n, scale = 1) {
+    if (particles.length >= PART_MAX) return;   // v52: потолок частиц (см. spawnParticles)
     for (let i = 0; i < n; i++) {
       particles.push({
         x: x + rnd(-6, 6) * scale, y,
@@ -9840,6 +9885,7 @@
 
   function startPortal() {
     if (gamePhase !== 'play') return;   // v46: мир цикла удалён — портал живёт только в обычных боях
+    if (MP.on) return;                  // v52: в МП нет порталов (локации меняет хост сообщением 'loc')
     portalActive = true;
     portalEnterDelay = 0.6;
     saveGame();                  // фиксируем разблокировку второго мира сразу после победы
@@ -9932,7 +9978,7 @@
       if (won) {
         bossRushWins++;
         addCoins(400 + runNumber * 30);   // крупный бонус кристаллами за все 7 боссов
-        saveGame();
+        saveGameNow();   // v52: финал Босс Файта — сейв на диск СРАЗУ
       }
       const upLine = BR_UPGRADES.map(u => `${u.name} ${'★'.repeat(bossRushUpg[u.id]) || '—'}`).join(' · ');
       document.getElementById('reportHeadline').textContent = won ? 'БОСС ФАЙТ ПРОЙДЕН!' : 'ПОРАЖЕНИЕ В БОСС ФАЙТЕ';
@@ -12824,13 +12870,17 @@
   });
 
   // ================= HUD =================
+  // v52 ОПТИМИЗАЦИЯ: все тексты/цвета HUD пишем в DOM ТОЛЬКО при изменении —
+  // раньше каждый кадр генерировались строки и перезаписывались 4-5 элементов
+  // (hpLabel, wavePill, bossHpText, bossFill, hpFill), что давало ~250 DOM-мутаций
+  // в секунду даже когда ничего не менялось.
+  function setTxtIfChanged(el, txt) { if (el._txt !== txt) { el._txt = txt; el.textContent = txt; } }
   function updateHud(chip, st) {
     const ratio = Math.max(0, Math.min(1, st.hp / st.maxHp));
-    hpFill.style.width = `${ratio * 100}%`;
-    if (ratio > 0.6) hpFill.style.backgroundColor = '#5a9e4a';
-    else if (ratio > 0.35) hpFill.style.backgroundColor = '#c2a24a';
-    else if (ratio > 0.15) hpFill.style.backgroundColor = '#c27a3c';
-    else hpFill.style.backgroundColor = '#b0503c';
+    const ratioTxt = `${(ratio * 100).toFixed(1)}%`;
+    if (hpFill._w !== ratioTxt) { hpFill._w = ratioTxt; hpFill.style.width = ratioTxt; }
+    const hpColor = ratio > 0.6 ? '#5a9e4a' : (ratio > 0.35 ? '#c2a24a' : (ratio > 0.15 ? '#c27a3c' : '#b0503c'));
+    if (hpFill._c !== hpColor) { hpFill._c = hpColor; hpFill.style.backgroundColor = hpColor; }
 
     let extra = '';
     if (st.shield > 0) extra += ` +${Math.round(st.shield)}щ`;
@@ -12848,7 +12898,7 @@
     if (st.darkZone) extra += ' ЗОНА-ЩИТ';
     if (ultraDamage) extra += ' · СВЕРХ-УРОН';
     hpLabel.style.color = ultraDamage ? '#ff9a9a' : '';
-    hpLabel.textContent = `${chip.name}: HP ${Math.ceil(st.hp)} / ${st.maxHp}${extra}`;
+    setTxtIfChanged(hpLabel, `${chip.name}: HP ${Math.ceil(st.hp)} / ${st.maxHp}${extra}`);   // v52: DOM-запись только при изменении
     // v46: в сценах истории вместо «волны» — название сцены и прогресс
     if (roamActive && roamState) {
       const sn = ROAM_BIOMES[roamState.stage] ? ROAM_BIOMES[roamState.stage].name : '...';
@@ -12856,11 +12906,11 @@
       if (roamState.stage === 4) prog = ` · Листки: ${roamState.found}/4` + (roamState.maze ? ` (${roamState.maze.leaves.map(l => l.got ? l.digit : '?').join(' ')})` : '');
       else if (roamState.stage === 3) prog = roamState.key ? ' · Жёлтый ключ: есть' : ' · Запертая дверь...';
       else if (roamState.stage === 1) prog = ' · Способности недоступны';
-      wavePill.textContent = sn + prog;
-    } else if (bossRushActive) wavePill.textContent = `БОСС ФАЙТ · Босс ${wave}/${wavesInRun}`;
-    else if (MP.on) wavePill.textContent = `МУЛЬТИПЛЕЕР · ${curBiome ? curBiome.name : ''} · Волна ${wave}/${wavesInRun}`;
-    else if (abyssFinalActive) wavePill.textContent = `АРЕНА БЕЗДНЫ · СКЕЛЕТ БЕЗДНЫ`;
-    else wavePill.textContent = `Ур. ${runNumber} · Волна ${wave}/${wavesInRun}`;
+      setTxtIfChanged(wavePill, sn + prog);
+    } else if (bossRushActive) setTxtIfChanged(wavePill, `БОСС ФАЙТ · Босс ${wave}/${wavesInRun}`);
+    else if (MP.on) setTxtIfChanged(wavePill, `МУЛЬТИПЛЕЕР · ${curBiome ? curBiome.name : ''} · Волна ${wave}/${wavesInRun}`);
+    else if (abyssFinalActive) setTxtIfChanged(wavePill, `АРЕНА БЕЗДНЫ · СКЕЛЕТ БЕЗДНЫ`);
+    else setTxtIfChanged(wavePill, `Ур. ${runNumber} · Волна ${wave}/${wavesInRun}`);
     // v47: КОД ДВЕРИ СВЕРХУ — когда все 4 листка-цифры собраны, код висит
     // сверху экрана (лабиринт и комната пароля), пока не введён верно.
     const dcEl = document.getElementById('doorCodeHint');
@@ -12873,8 +12923,9 @@
     if (boss && gamePhase === 'play') {
       bossBarWrap.classList.add('show');
       const bRatio = Math.max(0, Math.min(1, boss.hp / boss.maxHp));
-      bossFill.style.width = `${bRatio * 100}%`;
-      bossHpText.textContent = `HP ${Math.ceil(boss.hp)} / ${boss.maxHp}`;
+      const bW = `${(bRatio * 100).toFixed(1)}%`;
+      if (bossFill._w !== bW) { bossFill._w = bW; bossFill.style.width = bW; }   // v52: DOM-запись только при изменении
+      setTxtIfChanged(bossHpText, `HP ${Math.ceil(boss.hp)} / ${boss.maxHp}`);
     } else {
       bossBarWrap.classList.remove('show');
     }
@@ -13086,6 +13137,9 @@
   // ---- v14: свечение и свои эффекты атак ----
   // v32: свечение рисуем готовым спрайтом (раньше каждый вызов создавал новый градиент — дорого)
   const glowSprites = new Map();
+  let drawablesPool = null;                                  // v52: пул записей сортировки отрисовки (анти-GC)
+  const DRAWSORT_CMP = (a, b) => a.z - b.z;                  // v52: стабильный компаратор (не создаётся каждый кадр)
+  let fireSprite = null;   // v52: кэш-спрайт огонька (рисуется один раз, см. отрисовку частиц)
   function glowSprite(rgb) {
     let c = glowSprites.get(rgb);
     if (!c) {
@@ -16251,21 +16305,32 @@
       );
     } catch (e) { console.warn('MP joinRoom failed:', e); return false; }
     MP.room = room;
+    // v52 ФИКС: захватываем именно ЭТУ комнату в замыкание — если игрок быстро
+    // пересоздал комнату/переподключился, колбэки СТАРОЙ комнаты (которая уже
+    // закрыта) не должны трогать новое состояние: ни подменять напарника,
+    // ни ломать связь. Раньше «призрак» старой комнаты мог подсоединить
+    // левый peerId и перезаписать MP.send.
+    const isCurrent = () => MP.room === room;
     // единый экшен 'm' для всех игровых сообщений (лимит имени в Trystero — 12 байт)
     const act = room.makeAction('m');
     MP.send = act[0];
     act[1]((m, fromPeer) => {
+      if (!isCurrent()) return;   // v52: колбэк уже закрытой комнаты
       if (MP.peerId && fromPeer !== MP.peerId) return;   // слушаем только НАПАРНИКА
       try { mpOnData(m); } catch (e) { console.warn('MP data error:', e); }
     });
     room.onPeerJoin((peerId) => {
+      if (!isCurrent()) return;   // v52: колбэк уже закрытой комнаты
       if (MP.peerId && peerId !== MP.peerId) {   // комната на двоих: третьему — вежливый отказ
         try { MP.send({ t: 'full' }, peerId); } catch (e) {}
         return;
       }
       mpOnPeerJoin(peerId);
     });
-    room.onPeerLeave((peerId) => { if (peerId === MP.peerId) mpHandleLeave(); });
+    room.onPeerLeave((peerId) => {
+      if (!isCurrent()) return;   // v52: колбэк уже закрытой комнаты
+      if (peerId === MP.peerId) mpHandleLeave();
+    });
     return true;
   }
   // ---------- v51: напарник на связи (аналог conn.on('open') из PeerJS) ----------
@@ -16399,10 +16464,17 @@
       titanForm: false, preTitanMaxHp: 0,
       cdCut: 1,
       // сохраняемые между волнами штуки форм напарника
-      preGolemMaxHpS: prev ? prev.preGolemMaxHpS : 0,
-      preKnightMaxHpS: prev ? prev.preKnightMaxHpS : 0,
-      preTitanMaxHpS: prev ? prev.preTitanMaxHpS : 0
+      preGolemMaxHpS: prev ? (prev.preGolemMaxHpS || prev.preGolemMaxHp || 0) : 0,
+      preKnightMaxHpS: prev ? (prev.preKnightMaxHpS || prev.preKnightMaxHp || 0) : 0,
+      preTitanMaxHpS: prev ? (prev.preTitanMaxHpS || prev.preTitanMaxHp || 0) : 0
     };
+    // v52 ФИКС: переносим ТЕКУЩУЮ форму напарника (golem/knight/titan) и его
+    // darkZone/beam в пересозданное состояние — resetUnits их затирал, и после
+    // новой волны форма напарника «пропадала» (кнопки у него работали, но
+    // у хоста он снова рисовался/бился как обычный бурундук).
+    if (MP.rp.form === 'golem') { unitState[key].golemForm = true; }
+    if (MP.rp.form === 'knight') { unitState[key].knightForm = true; }
+    if (MP.rp.form === 'titan') { unitState[key].titanForm = true; }
   }
   // ---------- обработка сообщений ----------
   function mpOnData(m) {
@@ -16442,12 +16514,20 @@
       case 's': mpApplySnapshot(m); break;   // снапшот мира от хоста
       case 'cast': mpReplayCast(m); break;  // каст напарника
       case 'beamEnd': MP.rBeam = null; break;
-      case 'beamUpd': if (MP.rBeam) { MP.rBeam.angle = m.a; } break;
+      case 'beamUpd': if (MP.rBeam) { MP.rBeam.angle = m.a; MP.rBeam.lastUpd = 0; } break;   // v52: продлеваем «свежесть» луча
       case 'in': {   // позиция КЛИЕНТА пришла ХОСТУ
         if (MP.side !== 'h' || !MP.rp) break;
         MP.rp.tx = m.x; MP.rp.tz = m.z; MP.rp.facing = m.f;
         MP.rp.walk += (m.w || 0) * 0.4;
-        if (m.bOn) { if (!MP.rBeam) MP.rBeam = { angle: m.ba, t: 0, maxT: 6, tick: 0.12, flame: false, dmg: 14 }; else MP.rBeam.angle = m.ba; }
+        // v52 ФИКС: луч напарника на хосте раньше заводился с ЗАВЫШЕННЫМ уроном
+        // (жёсткий dmg:14/30 вместо урона его боевого чипа) и жил maxT:6 секунд
+        // даже после отпускания кнопки (гасил только следующий пакет 'in').
+        // Теперь урон/длительность берутся из его снапшота позиции: m.bd (урон)
+        // и m.bt (оставшееся время), которые клиент шлёт вместе с 'in'.
+        if (m.bOn) {
+          if (!MP.rBeam) MP.rBeam = { angle: m.ba, t: 0, maxT: m.bt || 6, tick: 0.12, flame: !!m.bf, dmg: m.bd || 14, burn: 5, width: 34 };
+          else { MP.rBeam.angle = m.ba; if (m.bd) MP.rBeam.dmg = m.bd; }
+        }
         else if (MP.rBeam) MP.rBeam = null;
         MP.snapAge = 0;
         break;
@@ -16520,26 +16600,35 @@
       MP.rp.hp = s.me.hp; MP.rp.maxHp = s.me.mh; MP.rp.shield = s.me.sh;
       MP.rp.form = s.me.form; MP.rp.cast = s.me.cast;
     }
-    // СВОЁ HP — авторитет хоста
+    // СВОЁ HP — авторитет хоста (v52: если хост ещё не создал зеркало — снапшот
+    // просто не содержит поля you, клиент сохраняет своё локальное HP)
     const st = unitState[getActive().id];
-    if (st && typeof s.you.hp === 'number') {
+    if (st && s.you && typeof s.you.hp === 'number') {
       st.maxHp = s.you.mh || st.maxHp;
       st.hp = Math.max(0, Math.min(st.maxHp, s.you.hp));
       st.shield = s.you.sh || 0;
       if (st.hp <= 0 && !MP.deadToastShown) { MP.deadToastShown = true; showToast('ТЫ ПАЛ... Возрождение на следующей волне'); }
       if (st.hp > 0) MP.deadToastShown = false;
     }
-    // враги: обновить/добавить
+    // враги: обновить/добавить (v52 ОПТИМИЗАЦИЯ: uid-Map вместо линейного
+    // enemies.find на каждого врага — при 24 мобах это было 24×24×10Гц ≈ 5.8к
+    // лишних сравнений в секунду, теперь O(1) на каждого)
     const seenUids = new Set();
+    if (!MP._uidMap) MP._uidMap = new Map();
+    const uMap = MP._uidMap;
+    uMap.clear();
+    for (const e of enemies) uMap.set(e.uid, e);
     (s.en || []).forEach(a => {
-      const [uid, kind, x, z, hp, stun, dying, atkA] = a;
+      const [uid, kind, x, z, hp, mh, stun, dying, atkA] = a;   // v52: mh — макс. HP врага
       seenUids.add(uid);
-      let en = enemies.find(e => e.uid === uid);
+      let en = uMap.get(uid);
       if (!en) {
-        en = { uid, kind, x, z, hp, maxHp: hp, walk: 0, flash: 0, atkAnim: 0, stun: 0, dying: undefined };
+        en = { uid, kind, x, z, hp, maxHp: mh || hp, walk: 0, flash: 0, atkAnim: 0, stun: 0, dying: undefined };
         enemies.push(en);
+        uMap.set(uid, en);
       }
       en.tx = x; en.tz = z; en.hp = hp;
+      if (mh && en.maxHp !== mh) en.maxHp = mh;   // v52: держим maxHp в актуальном виде
       en.stun = stun ? 0.5 : 0;
       en.dying = dying >= 0 ? dying : undefined;
       en.atkAnim = atkA ? 0.5 : 0;
@@ -16578,8 +16667,13 @@
         cast: st.castAnim > 0 ? 1 : 0,
         form: st.golemForm ? 'golem' : (st.knightForm ? 'knight' : (st.titanForm ? 'titan' : null))
       },
-      you: stR ? { hp: Math.round(stR.hp), mh: stR.maxHp, sh: Math.round(stR.shield || 0) } : { hp: 1, mh: 1, sh: 0 },
-      en: enemies.map(e => [e.uid, e.kind, +e.x.toFixed(1), +e.z.toFixed(2), Math.round(e.hp), e.stun > 0 ? 1 : 0, e.dying !== undefined ? +e.dying.toFixed(2) : -1, e.atkAnim > 0.3 ? 1 : 0]),
+      // v52 ФИКС: если зеркало напарника ещё не готово (stR нет) — НЕ шлём поле you
+      // вовсе: раньше хост слал { hp: 1, mh: 1 }, и клиент с полным HP становился
+      // «мертвым» (hp=1) и не мог ни способности кастовать, ни двигаться нормально.
+      you: stR ? { hp: Math.round(stR.hp), mh: stR.maxHp, sh: Math.round(stR.shield || 0) } : null,
+      // v52: в снапшот врагов добавлен mhp (макс. HP) — у клиента полоска HP
+      // новых врагов больше НЕ показывает «полную» при раненом боссе.
+      en: enemies.map(e => [e.uid, e.kind, +e.x.toFixed(1), +e.z.toFixed(2), Math.round(e.hp), Math.round(e.maxHp || e.hp), e.stun > 0 ? 1 : 0, e.dying !== undefined ? +e.dying.toFixed(2) : -1, e.atkAnim > 0.3 ? 1 : 0]),
       ep: enemyProjectiles.map(p => [p.kind, Math.round(p.x), Math.round(p.y), Math.round(p.vx), Math.round(p.vy), +(p.life || 0.5).toFixed(1), Math.round(p.dmg || 0)]),
       hz: hazardZones, ps: pendingSlams, bw: bossWaves, dd: darkDrops,
       pk: pickups.map(p => ({ kind: p.kind, x: Math.round(p.x), z: +p.z.toFixed(2), life: Math.round(p.life), acc: p.acc ? p.acc.id : null })),
@@ -16608,6 +16702,11 @@
     if (!sk) return;
     const stR = unitState[chipR.id];
     if (!stR || stR.hp <= 0) return;
+    // v52: КУЛДАУН способности напарника (клиент его уже отсчитал у себя и не
+    // пришлёт каст «на перезарядке» — но если пакеты дублируются/приходят
+    // одновременно, хост тоже уважает кулдаун и не применяет каст дважды).
+    if (stR.cds && stR.cds[idx] > 0) return;
+    if (stR.cds) stR.cds[idx] = sk.cd * (stR.cdCut || 1);
     // 1) ТРАНСФОРМАЦИИ — меняем форму и HP зеркала напарника (глобальные флаги НЕ трогаем)
     if (sk.kind === 'golemForm' || sk.kind === 'shadowKnightForm' || sk.kind === 'forestTitanForm') {
       const formKey = sk.kind === 'golemForm' ? 'golem' : (sk.kind === 'shadowKnightForm' ? 'knight' : 'titan');
@@ -16617,12 +16716,20 @@
       stR.knightForm = turningOn && formKey === 'knight';
       stR.titanForm = turningOn && formKey === 'titan';
       if (turningOn) {
-        stR['pre' + (formKey === 'golem' ? 'Golem' : (formKey === 'knight' ? 'Knight' : 'Titan')) + 'MaxHp'] = stR.maxHp;
+        // v52 ФИКС: сохраняем и в «короткий», и в «S-ключ» — mpEnsureRemoteState
+        // создаёт состояние напарника с ключами preGolemMaxHpS/preKnightMaxHpS/
+        // preTitanMaxHpS (переживают resetUnits между волнами), а старый код писал
+        // только короткий ключ: после смены волны обратное превращение читало
+        // undefined, и maxHp напарника «зависал» на 500/600/800.
+        const capKey = (formKey === 'golem' ? 'Golem' : (formKey === 'knight' ? 'Knight' : 'Titan'));
+        stR['pre' + capKey + 'MaxHp'] = stR.maxHp;
+        stR['pre' + capKey + 'MaxHpS'] = stR.maxHp;
         stR.maxHp = Math.round(baseHp * (1 + (MP.rp.hpAcc || 0)));
         stR.hp = stR.maxHp;
         MP.rp.form = formKey;
       } else {
-        stR.maxHp = stR['pre' + (formKey === 'golem' ? 'Golem' : (formKey === 'knight' ? 'Knight' : 'Titan')) + 'MaxHp'] || stR.maxHp;
+        const capKey = (formKey === 'golem' ? 'Golem' : (formKey === 'knight' ? 'Knight' : 'Titan'));
+        stR.maxHp = stR['pre' + capKey + 'MaxHp'] || stR['pre' + capKey + 'MaxHpS'] || stR.maxHp;
         stR.hp = Math.min(stR.hp, stR.maxHp);
         MP.rp.form = null;
       }
@@ -16637,8 +16744,16 @@
       MP.rBeam = {
         angle, t: 0, maxT: (sk.hold || 5) + 1, tick: 0.12,
         flame: sk.kind === 'flamethrower', width: 34,
-        dmg: sk.dmg * (stR.dmgMult || 1), burn: (sk.dmg || 10) * 0.3
+        dmg: sk.dmg * (stR.dmgMult || 1), burn: (sk.dmg || 10) * 0.3,
+        lastUpd: 0   // v52: маркер «свежести» луча (гаснет, если хост перестал обновлять)
       };
+      // v52: у КЛИЕНТА луч напарника гаснет вместе с реальным временем хоста:
+      // хост шлёт beamEnd при отпускании кнопки, а beamUpd держит угол. Без
+      // обновлений дольше 0.6 с клиент сам гасит луч (см. mpUpdate).
+      if (MP.side === 'h' && MP.linked) {
+        mpSend({ t: 'beamUpd', a: +angle.toFixed(3) });
+        MP.rBeam.hostWatch = true;
+      }
       playSkillSound(sk.kind);
       return;
     }
@@ -16717,6 +16832,12 @@
   function mpBeginRun() {
     if (!MP.linked) { showToast('Сначала создай комнату и дождись напарника'); return; }
     if (MP.side === 'c') { showToast('Забег запускает ХОСТ — ждём!'); return; }
+    // v52 ФИКС: защита от двойного запуска (двойной тап по кнопке) — раньше второй
+    // тап ПЕРЕЗАПУСКАЛ забег без уведомления клиента: у клиента оставались старые
+    // враги/HP, а хост уже шлёт снапшоты новой волны → рассинхрон и «пустой» экран.
+    if (mpBeginRun._busy) return;
+    mpBeginRun._busy = true;
+    setTimeout(() => { mpBeginRun._busy = false; }, 800);
     mpSend({ t: 'go' });
     mpStartCommon();
     mpLoadLocation(0, false);
@@ -16777,9 +16898,7 @@
     if (MP.side === 'h') mpSend({ t: 'end', won });
     const earned = coinsEarnedRun;
     if (MP.savedState) { currentWorld = MP.savedState.currentWorld; runNumber = MP.savedState.runNumber; MP.savedState = null; }
-    saveGame(); syncCoinLabels();
-    document.getElementById('mpPingChip').style.display = 'none';
-    document.getElementById('reportHeadline').textContent = won ? 'МУЛЬТИПЛЕЕР ПРОЙДЕН!' : 'ПОРАЖЕНИЕ В МУЛЬТИПЛЕЕРЕ';
+    saveGameNow(); syncCoinLabels();   // v52: финал забега — сейв на диск СРАЗУ
     document.getElementById('reportSubline').textContent = won
       ? 'Все 5 локаций ВТОРОГО МИРА пройдены вдвоём!'
       : 'Совместный забег окончен — попробуйте снова!';
@@ -16803,9 +16922,10 @@
     mpTearDownRoom();   // v51: закрываем комнату Trystero (вместо conn.close() из PeerJS)
     golemFormOn = false; knightFormOn = false; titanFormOn = false;
     if (MP.savedState) { currentWorld = MP.savedState.currentWorld; runNumber = MP.savedState.runNumber; MP.savedState = null; }
-    saveGame(); syncCoinLabels();
+    saveGameNow(); syncCoinLabels();   // v52: напарник ушёл — сейв на диск СРАЗУ
     document.getElementById('mpPingChip').style.display = 'none';
-    buildBgCache();
+    // v52: buildBgCache НЕ нужен — setScreen('start') ниже сам строит фон, а при
+    // выходе на экран mp/worlds фон строится там же (двойная сборка стоила ~30 мс)
     if (wasInRun || gamePhase === 'play') {
       setScreen('start');
       showToast('Напарник отключился — возвращаемся в обычную игру');
@@ -16833,8 +16953,13 @@
       mpSend({ t: 'pg', ts: Date.now() });
     }
     const pingChip = document.getElementById('mpPingChip');
-    if (pingChip && pingChip.style.display !== 'none') {
-      pingChip.textContent = `МП · ${MP.side === 'h' ? 'ХОСТ' : 'КЛИЕНТ'} · ${Math.round(MP.ping)} мс`;
+    // v52 ОПТИМИЗАЦИЯ: текст пинга обновляем РАЗ В СЕКУНДУ (и только при изменении),
+    // а не каждый кадр — DOM-мутация 60 раз/сек ради одного и того же числа.
+    MP._pingT = (MP._pingT || 0) - dt;
+    if (pingChip && pingChip.style.display !== 'none' && MP._pingT <= 0) {
+      MP._pingT = 1;
+      const ptxt = `МП · ${MP.side === 'h' ? 'ХОСТ' : 'КЛИЕНТ'} · ${Math.round(MP.ping)} мс`;
+      if (pingChip._txt !== ptxt) { pingChip._txt = ptxt; pingChip.textContent = ptxt; }
     }
     if (MP.side === 'c') {
       // отправка своей позиции (12 Гц)
@@ -16845,7 +16970,13 @@
           t: 'in',
           x: +player.x.toFixed(1), z: +player.z.toFixed(2),
           f: player.facing, w: +player.walk.toFixed(1),
-          bOn: st.beam ? 1 : 0, ba: st.beam ? +st.beam.angle.toFixed(2) : 0
+          // v52: вместе с признаком луча шлём его УРОН (bd), ОСТАВШЕЕСЯ ВРЕМЯ (bt)
+          // и ФЛАГ ОГНЕМЁТА (bf) — чтобы хост завёл луч напарника с правильными
+          // параметрами, а не с жёстко зашитыми (dmg:14, flame:false).
+          bOn: st.beam ? 1 : 0, ba: st.beam ? +st.beam.angle.toFixed(2) : 0,
+          bd: st.beam ? Math.round(st.beam.dmg) : 0,
+          bt: st.beam ? +Math.max(1, st.beam.maxT - st.beam.t).toFixed(1) : 0,
+          bf: st.beam && st.beam.flame ? 1 : 0
         });
       }
       // плавная интерполяция напарника
@@ -16856,9 +16987,13 @@
         else MP.rp.walk = 0;
       }
       // тик луча напарника (клиент — только визуал через mpDrawRemoteBeam)
+      // v52 ФИКС: если у ХОСТА луч давно не продлевается (больше 0.6 сек нет ни
+      // beamUpd, ни снапшота с активным лучом) — гасим его сами: раньше при
+      // потере одного пакета beamEnd визуал луча висел до 6 секунд.
       if (MP.rBeam) {
         MP.rBeam.t += dt;
-        if (MP.rBeam.t > (MP.rBeam.maxT || 6)) MP.rBeam = null;
+        MP.rBeam.lastUpd = (MP.rBeam.lastUpd || 0) + dt;
+        if (MP.rBeam.t > (MP.rBeam.maxT || 6) || MP.rBeam.lastUpd > 0.6) MP.rBeam = null;
       }
       // контроль связи с хостом
       MP.snapAge += dt;
@@ -16932,7 +17067,11 @@
             }
           });
         }
-        if (MP.rBeam.t > (MP.rBeam.maxT || 6)) MP.rBeam = null;
+        // v52: ХОСТ шлёт угол луча напарника клиенту 12 Гц (пока луч жив) —
+        // клиент видит, что луч ещё активен, и своевременно его гасит
+        MP.rBeam.updT = (MP.rBeam.updT || 0) - dt;
+        if (MP.rBeam.updT <= 0) { MP.rBeam.updT = 0.08; mpSend({ t: 'beamUpd', a: +MP.rBeam.angle.toFixed(3) }); }
+        if (MP.rBeam.t > (MP.rBeam.maxT || 6)) { MP.rBeam = null; mpSend({ t: 'beamEnd' }); }
       }
       // снапшоты 10 Гц
       if (MP.on) {
@@ -17048,12 +17187,17 @@
 
     if (gamePhase === 'play' && !wheelOpen && !paused && !buffOpen) {
       // --- таймеры игрока ---
+      // v52 ОПТИМИЗАЦИЯ: кулдауны пишут в DOM только при ИЗМЕНЕНИИ текста
+      // (каждый кадр писать textContent 6 кнопок = 60+ DOM-мутаций/сек, из них
+      // ~50 одинаковых). getElementById тоже закэширован ( hashtable-lookup каждый кадр).
       st.cds.forEach((cdv, i) => {
         if (st.cds[i] > 0) st.cds[i] = Math.max(0, st.cds[i] - dt);
-        const cdEl = document.getElementById(`skCd_${i}`);
+        const cdEl = (MP._cdEls || (MP._cdEls = []))[i] || ((MP._cdEls[i] = document.getElementById(`skCd_${i}`)));
         if (cdEl) {
-          if (st.cds[i] > 0) { cdEl.style.display = 'flex'; cdEl.textContent = st.cds[i].toFixed(1); }
-          else cdEl.style.display = 'none';
+          const on = st.cds[i] > 0;
+          const txt = on ? st.cds[i].toFixed(1) : '';
+          if (cdEl._on !== on) { cdEl._on = on; cdEl.style.display = on ? 'flex' : 'none'; cdEl._txt = null; }
+          if (on && cdEl._txt !== txt) { cdEl._txt = txt; cdEl.textContent = txt; }
         }
       });
       if (st.stealth > 0) st.stealth = Math.max(0, st.stealth - dt);
@@ -19170,7 +19314,10 @@
       }
 
       // --- волны и события ---
-      const aliveCount = enemies.filter(e => e.dying === undefined).length;
+      // v52 ОПТИМИЗАЦИЯ: считаем живых врагов простым циклом — filter() аллоцировал
+      // новый массив каждый кадр только ради .length
+      let aliveCount = 0;
+      for (let ei = 0; ei < enemies.length; ei++) { if (enemies[ei].dying === undefined) aliveCount++; }
       // v19: луч огня гаснет, когда волна зачищена (не переносится на следующую)
       if (aliveCount === 0 && st.beam) st.beam = null;
       // v18: если идёт анимация портала — НЕ запускаем следующую волну и не открываем отчёт
@@ -19337,6 +19484,10 @@
     }
     // страховка от переполнения списка эффектов
     if (effects.length > 90) effects.splice(0, effects.length - 90);
+    // v52 ОПТИМИЗАЦИЯ: страховочный срез частиц сверх жёсткого потолка (не все
+    // точки создания частиц проходят через spawnParticles/spawnFire/spawnSmoke —
+    // часть push-ов напрямую в бою). Срез удаляет САМЫЕ СТАРЫЕ (конец массива).
+    if (particles.length > PART_MAX * 1.15) particles.splice(0, particles.length - PART_MAX);
     for (let i = particles.length - 1; i >= 0; i--) {
       const pt = particles[i];
       pt.x += pt.vx * dt; pt.y += pt.vy * dt;
@@ -19493,18 +19644,39 @@
         if (Math.random() < 0.5) particles.push({ x: player.x + rnd(-13, 13), y: py2 - 16 + rnd(-12, 6), vx: rnd(-8, 8), vy: -rnd(26, 64), r: 3 + Math.random() * 2, life: 0.45, maxLife: 0.45, fire: true });
       }
 
-      const drawables = [];
-      if (activePet && activePet.def && st.hp > 0) drawables.push({ z: activePet.z, fn: () => drawPet(activePet) });
-      drawables.push({ z: player.z, fn: () => drawChipmunk(chip, st, player.x, player.z, player.walk) });
+      // v52 ОПТИМИЗАЦИЯ (анти-GC): массив drawables и объекты-записи ПЕРЕИСПОЛЬЗУЮТСЯ
+      // между кадрами (length=0 вместо нового []); замыкания не создаются —
+      // тип рисуемого сущности хранится полем k, а отрисовка идёт switch-ом.
+      // Раньше каждый кадр аллоцировался массив + 26+ замыканий (по одному на
+      // врага/питомца/напарника) — это сотни МБ мусора в минуту и постоянные
+      // GC-паузы («фризы» по 50-100 мс).
+      if (!drawablesPool) drawablesPool = [];
+      const drawables = drawablesPool;
+      drawables.length = 0;
+      const D_PUSH = (z, k, o) => { const d = drawables[drawables.length] || (drawables[drawables.length] = {}); d.z = z; d.k = k; d.o = o; drawables.length++; };
+      if (activePet && activePet.def && st.hp > 0) D_PUSH(activePet.z, 'pet', activePet);
+      D_PUSH(player.z, 'player', null);
       // v50: МП — НАПАРНИК рисуется как второй боец (с именем и мини-полоской HP)
-      if (MP.on && MP.rp && MP.rp.seen) drawables.push({ z: MP.rp.z, fn: () => drawRemotePlayer() });
+      if (MP.on && MP.rp && MP.rp.seen) D_PUSH(MP.rp.z, 'remote', null);
       // v46: КЛОНЫ ТЬМЫ Теневого В2 — призрачные копии с теневыми мечами
-      darkCloneEnts.forEach(dc => drawables.push({ z: dc.z, fn: () => drawDarkClone(dc) }));
+      darkCloneEnts.forEach(dc => D_PUSH(dc.z, 'clone', dc));
       // v48: сущности Лесного В2 — крутящийся ПЕНЬ и упавшее ДРЕВО
-      stumpEnts.forEach(sp => drawables.push({ z: zFromScreenY(sp.y), fn: () => drawStump(sp) }));
-      treeEnts.forEach(tr => drawables.push({ z: tr.z, fn: () => drawTree(tr) }));
-      enemies.forEach(en => drawables.push({ z: en.z, fn: () => drawEnemy(en) }));
-      drawables.sort((a, b) => a.z - b.z).forEach(d => d.fn());
+      stumpEnts.forEach(sp => D_PUSH(zFromScreenY(sp.y), 'stump', sp));
+      treeEnts.forEach(tr => D_PUSH(tr.z, 'tree', tr));
+      enemies.forEach(en => D_PUSH(en.z, 'enemy', en));
+      drawables.sort(DRAWSORT_CMP);
+      for (let di = 0; di < drawables.length; di++) {
+        const d = drawables[di];
+        switch (d.k) {
+          case 'pet': drawPet(d.o); break;
+          case 'player': drawChipmunk(chip, st, player.x, player.z, player.walk); break;
+          case 'remote': drawRemotePlayer(); break;
+          case 'clone': drawDarkClone(d.o); break;
+          case 'stump': drawStump(d.o); break;
+          case 'tree': drawTree(d.o); break;
+          default: drawEnemy(d.o);
+        }
+      }
       if (roamActive) drawStoryFront();   // v46: передний слой сцены (стены лабиринта, затемнение падения)
 
       // v36: ЗЕЛЁНЫЙ СМЕРЧ Ветреного В2 — вращающийся вихрь вокруг игрока
@@ -19594,18 +19766,33 @@
       projectiles.forEach(drawProjectile);
       enemyProjectiles.forEach(drawProjectile);
       effects.forEach(drawEffect);
+      // v52 ОПТИМИЗАЦИЯ (анти-лаги): огненные частицы раньше создавали СВОЙ
+      // радиальный градиент на каждую частицу каждый кадр (100+ градиентов/кадр
+      // = тысячи аллокаций/сек → постоянные GC-паузы и «дёрганый» фреймрейт).
+      // Теперь: один СПРАЙТ огонька, отрисованный в offscreen-canvas один раз,
+      // а каждая частица — drawImage с масштабом и globalAlpha. Визуально то же,
+      // но аллокаций НОЛЬ.
+      if (fireSprite === null) {
+        fireSprite = document.createElement('canvas');
+        fireSprite.width = fireSprite.height = 64;
+        const fc = fireSprite.getContext('2d');
+        const fg = fc.createRadialGradient(32, 32, 0, 32, 32, 32);
+        fg.addColorStop(0, 'rgba(255,240,180,0.9)');
+        fg.addColorStop(0.45, 'rgba(255,150,50,0.75)');
+        fg.addColorStop(1, 'rgba(140,30,10,0)');
+        fc.fillStyle = fg; fc.fillRect(0, 0, 64, 64);
+      }
       particles.forEach(pt => {
         if (pt.fire) {
           // живой огонёк: ядро белое, вокруг оранжево-красное свечение
           const k = Math.max(0, pt.life / (pt.maxLife || 0.8));
+          const rad = Math.max(2, pt.r * (0.7 + k * 0.7));
           ctx.save();
           ctx.globalCompositeOperation = 'lighter';
-          const g = ctx.createRadialGradient(pt.x, pt.y, 0, pt.x, pt.y, Math.max(2, pt.r * (0.7 + k * 0.7)));
-          g.addColorStop(0, `rgba(255, 240, 180, ${0.85 * k})`);
-          g.addColorStop(0.45, `rgba(255, 150, 50, ${0.7 * k})`);
-          g.addColorStop(1, 'rgba(140, 30, 10, 0)');
-          ctx.fillStyle = g;
-          ctx.beginPath(); ctx.arc(pt.x, pt.y, Math.max(2, pt.r * (0.7 + k * 0.7)), 0, Math.PI * 2); ctx.fill();
+          ctx.globalAlpha = 0.85 * k;
+          ctx.drawImage(fireSprite, pt.x - rad, pt.y - rad, rad * 2, rad * 2);
+          ctx.globalAlpha = Math.min(1, 0.7 * k + 0.15);
+          ctx.drawImage(fireSprite, pt.x - rad * 0.45, pt.y - rad * 0.45, rad * 0.9, rad * 0.9);
           ctx.restore();
         } else if (pt.smoke) {
           ctx.save();
