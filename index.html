@@ -4,11 +4,30 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <meta name="mobile-web-app-capable" content="yes" />
-  <!-- v50: PeerJS — онлайн-мультиплеер на двоих через P2P (WebRTC), без своего сервера.
-       Публичный сигнальный сервер PeerJS Cloud — на него телефоны из разных стран
-        подключаются только для «знакомства», дальше идёт прямой P2P-канал. -->
-  <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
-  <title>Бурундук Симулятор — v50</title>
+  <!-- v51: Trystero — онлайн-мультиплеер на двоих через P2P (WebRTC), без своего сервера.
+       «Знакомство» телефонов идёт через публичные Nostr-релеи (децентрализованная
+       сигнальная сеть — вместо одного чужого сигнального сервера), дальше идёт
+       прямой P2P-канал. Библиотека — ESM-модуль с CDN (основной esm.sh,
+       запасной jsDelivr), грузится в фоне, игра стартует не дожидаясь её. -->
+  <script>
+    (function () {
+      window.__try = null;            // { joinRoom, selfId, getRelaySockets } после загрузки
+      window.__tryState = 'loading';  // 'loading' | 'ok' | 'error'
+      var urls = [
+        'https://esm.sh/trystero@0.21.8',
+        'https://cdn.jsdelivr.net/npm/trystero@0.21.8/+esm'
+      ];
+      var i = 0;
+      (function next() {
+        if (i >= urls.length) { window.__tryState = 'error'; return; }
+        import(urls[i]).then(function (t) {
+          if (t && t.joinRoom) { window.__try = t; window.__tryState = 'ok'; }
+          else { i++; next(); }
+        }).catch(function () { i++; next(); });
+      })();
+    })();
+  </script>
+  <title>Бурундук Симулятор — v51</title>
   <style>
     /* ВАЖНО: touch-action: none больше НЕ на всём — иначе браузер блокирует прокрутку
        магазина сундуков и других экранов. Запрещаем жесты только на игре и джойстике. */
@@ -323,7 +342,7 @@
     .pet-card span { font-size: 10px; color: #6a5c3a; display: block; margin-top: 2px; }
     .pet-toggle { background: rgba(140, 96, 32, 0.92); border: 1px solid rgba(232, 207, 122, 0.5); color: #fff;
       border-radius: 9px; padding: 7px 12px; font-size: 11px; font-weight: 900; flex-shrink: 0; }
-    /* ================= v50: МУЛЬТИПЛЕЕР (P2P через PeerJS) ================= */
+    /* ================= v50/v51: МУЛЬТИПЛЕЕР (P2P через Trystero) ================= */
     #mpScreen { align-items: center; }
     .mp-note { width: min(340px, 90vw); text-align: center; font-size: 11px; color: #6a5c3a; font-weight: 700; line-height: 1.5; margin-top: 8px; }
     .mp-panel { width: min(340px, 90vw); background: rgba(255, 253, 242, 0.94); border: 1.5px solid rgba(74, 60, 30, 0.35); border-radius: 16px; padding: 13px; margin-top: 10px; box-shadow: 0 6px 18px rgba(0,0,0,0.3); }
@@ -615,7 +634,8 @@
        (сковывают игрока) и фиолетовое пламя. С победы ГАРАНТИРОВАННО
        падает очень сильный питомец ЧЕРЕПОК — он не просто атакует,
        а ещё и КАСТУЕТ ТЁМНУЮ СФЕРУ и делает КОСТЯНОЙ ВИХРЬ.
-     • МУЛЬТИПЛЕЕР (P2P через PeerJS, без своего сервера): во вкладке
+     • МУЛЬТИПЛЕЕР (P2P через Trystero — сигналинг по Nostr-релеям, без своего
+       сервера): во вкладке
        «Миры» есть мир МУЛЬТИПЛЕЕР — «Создать комнату» (короткий код +
         «Скопировать код») или «Войти в комнату» (ввод кода). Хост
        запускает забег, второй подключается с телефона из любой страны.
@@ -2382,7 +2402,7 @@
         color: '#c2543c', locked: !crystalGuardianDefeated },
       // v50: МУЛЬТИПЛЕЕР — совместный забег на двоих по P2P (без своего сервера)
       { id: 4, name: 'МУЛЬТИПЛЕЕР', mp: true,
-        desc: 'Совместный забег на ДВОИХ через интернет (P2P, PeerJS): «Создать комнату» — получишь короткий КОД из 5 символов, отправь его другу; друг вводит код и «Подключается». Играйте с телефонов из разных стран — прямое соединение, без своего сервера. Забег идёт ТОЛЬКО по локациям ВТОРОГО МИРА: Море Ктулху → Престол Дьявола → Престол Ангелов → Солнечный храм → Бездна. МОБОВ В ДВА РАЗА БОЛЬШЕ, БОССЫ В ДВА РАЗА СИЛЬНЕЕ, все локации ШИРЕ И ДЛИННЕЕ. Синхронизация позиций и действий — с плавной интерполяцией, чтобы пинг между странами не мешал. Управление — касаниями (джойстик и кнопки), как в обычной игре.',
+        desc: 'Совместный забег на ДВОИХ через интернет (P2P, Trystero): «Создать комнату» — получишь короткий КОД из 5 символов, отправь его другу; друг вводит код и «Подключается». Играйте с телефонов из разных стран — прямое соединение, без своего сервера. Забег идёт ТОЛЬКО по локациям ВТОРОГО МИРА: Море Ктулху → Престол Дьявола → Престол Ангелов → Солнечный храм → Бездна. МОБОВ В ДВА РАЗА БОЛЬШЕ, БОССЫ В ДВА РАЗА СИЛЬНЕЕ, все локации ШИРЕ И ДЛИННЕЕ. Синхронизация позиций и действий — с плавной интерполяцией, чтобы пинг между странами не мешал. Управление — касаниями (джойстик и кнопки), как в обычной игре.',
         color: '#5a6ad8', locked: false }
     ];
     worlds.forEach(w => {
@@ -16094,10 +16114,17 @@
   }
 
   // =====================================================================
-  // ================= v50: МУЛЬТИПЛЕЕР (P2P через PeerJS) =================
-  // Совместный забег на двоих БЕЗ своего сервера: публичный сигнальный сервер
-  // PeerJS Cloud «знакомит» телефоны (создать комнату / войти по коду),
-  // дальше идёт прямое P2P-соединение WebRTC — работает из разных стран.
+  // ============ v50/v51: МУЛЬТИПЛЕЕР (P2P через Trystero) ============
+  // Совместный забег на двоих БЕЗ своего сервера: телефоны «знакомятся»
+  // через публичные Nostr-релеи (библиотека Trystero, стратегия nostr —
+  // вместо единого сигнального сервера PeerJS Cloud), дальше идёт прямое
+  // P2P-соединение WebRTC — работает из разных стран.
+  //
+  // v51: PeerJS ЗАМЕНЁН на Trystero. Вместо «peer с известным ID» — КОМНАТА
+  // с именем brndk51-КОД: оба игрока входят в одну комнату, Trystero сам
+  // находит вторую сторону через релеи и устанавливает прямое соединение.
+  // Роли прежние, по нажатой кнопке: «Создать комнату» = ХОСТ, «Войти по
+  // коду» = КЛИЕНТ. Всё общее — один канал данных (экшен 'm').
   //
   // Роли: создавший комнату = ХОСТ (его игра — истина: урон, волны, боссы,
   // дропы решает хост). КЛИЕНТ двигает СВОЕГО бурундука локально (отзывчивое
@@ -16111,7 +16138,11 @@
     on: false,        // сейчас идёт совместный ЗАБЕГ
     linked: false,    // P2P-соединение установлено (комната активна)
     side: null,       // 'h' — хост, 'c' — клиент
-    peer: null, conn: null, code: null,
+    room: null,       // v51: комната Trystero (вместо peer/conn из PeerJS)
+    send: null,       // v51: функция отправки экшена 'm' (makeAction('m')[0])
+    peerId: null,     // v51: peer-ID НАПАРНИКА в комнате
+    code: null,
+    joinTimer: 0,     // v51: таймаут поиска комнаты для клиента
     rp: null,         // зеркало НАПАРНИКА: { chip, x, z, tx, tz, facing, walk, hp, maxHp, shield, form, cast, seen }
     locIdx: 0,        // индекс локации последовательности МП
     seq: 0,           // номер снапшота
@@ -16136,8 +16167,20 @@
     for (let i = 0; i < 5; i++) s2 += MP_ALPHABET[Math.floor(Math.random() * MP_ALPHABET.length)];
     return s2;
   }
+  // v51: параметры Trystero. appId — уникальное имя приложения в сети Nostr,
+  // relayUrls — публичные релеи для «знакомства» (проверены на живость и приём
+  // событий в декабре 2026; дефолтный список Trystero наполовину устарел, а
+  // часть известных релеев требует регистрацию/белый список — их не берём).
+  // Игровые данные через релеи НЕ идут: они нужны только для обмена
+  // SDP-«знакомством», дальше — прямой зашифрованный P2P-канал WebRTC.
+  const MP_APP_ID = 'burunduk-sim-51';
+  const MP_RELAYS = [
+    'wss://relay.damus.io', 'wss://relay.primal.net', 'wss://relay.mostro.network',
+    'wss://relay.binaryrobot.com', 'wss://nostr.sathoarder.com', 'wss://nos.lol'
+  ];
   function mpSend(m) {
-    try { if (MP.conn && MP.conn.open) MP.conn.send(m); } catch (e) {}
+    // v51: Trystero — отправка ТОЛЬКО нашему напарнику (не всей комнате)
+    try { if (MP.linked && MP.send && MP.peerId) MP.send(m, MP.peerId); } catch (e) {}
   }
   function mpPushEv(ev) { if (MP.ev.length < 24) MP.ev.push(ev); }
   function mpStatus(id, text, cls) {
@@ -16168,102 +16211,164 @@
     } else if (MP.side !== 'h') {
       mpStatus('mpJoinStatus', 'Ждём код комнаты...');
     }
-    if (typeof Peer === 'undefined') {
-      mpStatus('mpHostStatus', 'Нет интернета: библиотека PeerJS не загрузилась', 'bad');
-      mpStatus('mpJoinStatus', 'Проверь интернет и обнови страницу', 'bad');
+    // v51: статус загрузки библиотеки Trystero (вместо проверки PeerJS)
+    if (!MP.room && window.__tryState !== 'ok') {
+      if (window.__tryState === 'error') {
+        mpStatus('mpHostStatus', 'Нет интернета: библиотека Trystero не загрузилась', 'bad');
+        mpStatus('mpJoinStatus', 'Проверь интернет и обнови страницу', 'bad');
+      } else {
+        mpStatus('mpHostStatus', 'Библиотека связи загружается — пару секунд...');
+        mpStatus('mpJoinStatus', 'Библиотека связи загружается — пару секунд...');
+      }
     }
+  }
+  // ---------- v51: аккуратно закрыть предыдущую комнату Trystero ----------
+  // Возвращает Promise, который резолвится, когда комната ПОЛНОСТЬЮ освобождена
+  // (leave() внутри ~100 мс чистит подписки и «место» в occupiedRooms).
+  function mpTearDownRoom() {
+    if (MP.joinTimer) { clearTimeout(MP.joinTimer); MP.joinTimer = 0; }
+    const room = MP.room;
+    MP.room = null;
+    MP.send = null;
+    MP.peerId = null;
+    if (room) {
+      try {
+        const p = room.leave();
+        return p && p.then ? p : Promise.resolve();
+      } catch (e) {}
+    }
+    return Promise.resolve();
+  }
+  // ---------- v51: вход в комнату Trystero (общее для хоста и клиента) ----------
+  function mpOpenRoom(roomId) {
+    if (!window.__try || !window.__try.joinRoom) return false;
+    let room;
+    try {
+      room = window.__try.joinRoom(
+        { appId: MP_APP_ID, relayUrls: MP_RELAYS },
+        roomId,
+        (d) => console.warn('MP room error:', d && d.error)
+      );
+    } catch (e) { console.warn('MP joinRoom failed:', e); return false; }
+    MP.room = room;
+    // единый экшен 'm' для всех игровых сообщений (лимит имени в Trystero — 12 байт)
+    const act = room.makeAction('m');
+    MP.send = act[0];
+    act[1]((m, fromPeer) => {
+      if (MP.peerId && fromPeer !== MP.peerId) return;   // слушаем только НАПАРНИКА
+      try { mpOnData(m); } catch (e) { console.warn('MP data error:', e); }
+    });
+    room.onPeerJoin((peerId) => {
+      if (MP.peerId && peerId !== MP.peerId) {   // комната на двоих: третьему — вежливый отказ
+        try { MP.send({ t: 'full' }, peerId); } catch (e) {}
+        return;
+      }
+      mpOnPeerJoin(peerId);
+    });
+    room.onPeerLeave((peerId) => { if (peerId === MP.peerId) mpHandleLeave(); });
+    return true;
+  }
+  // ---------- v51: напарник на связи (аналог conn.on('open') из PeerJS) ----------
+  function mpOnPeerJoin(peerId) {
+    MP.peerId = peerId;
+    MP.linked = true;
+    MP.connecting = false;
+    MP.linkLostShown = false;
+    if (MP.joinTimer) { clearTimeout(MP.joinTimer); MP.joinTimer = 0; }
+    sfx('fanfare');
+    mpSendHi();
+    if (MP.side === 'c') mpStatus('mpJoinStatus', 'ПОДКЛЮЧЕНО! Ждём, пока хост начнёт забег...', 'good');
+    if (gamePhase === 'mp') mpRenderLobby();
+    if (gamePhase === 'worlds') renderWorlds();
+  }
+  // «визитка»: свой боец и эффективные статы, чтобы хост мог исполнять наши касты.
+  // ВАЖНО: в лобби unitState ещё пуст (забег не начат) — считаем статы от бойца + аксессуаров
+  function mpSendHi() {
+    const chip0 = getActive();
+    const st = unitState[chip0.id];
+    const maxHpV = st ? st.maxHp : Math.round(chip0.hp * (1 + accSum('hp')));
+    const dmgMultV = st ? (st.dmgMult || 1) : (1 + accSum('dmg'));
+    const vampV = st ? (st.vamp || 0) : accSum('vamp');
+    mpSend({
+      t: 'hi',
+      chip: selected,
+      maxHp: maxHpV,
+      dmgMult: dmgMultV,
+      vamp: vampV,
+      hpAcc: accSum('hp')
+    });
   }
   // ---------- СОЗДАТЬ КОМНАТУ ----------
   function mpHost() {
     initAudio(); sfx('select');
-    if (typeof Peer === 'undefined') { mpStatus('mpHostStatus', 'PeerJS не загрузился — проверь интернет', 'bad'); return; }
-    if (MP.peer) { try { MP.peer.destroy(); } catch (e) {} }
+    if (window.__tryState === 'loading') { mpStatus('mpHostStatus', 'Библиотека связи ещё загружается — попробуй через пару секунд', 'bad'); return; }
+    if (window.__tryState !== 'ok') { mpStatus('mpHostStatus', 'Библиотека Trystero не загрузилась — проверь интернет', 'bad'); return; }
+    mpTearDownRoom();
     MP.side = 'h';
     MP.linked = false;
     MP.connecting = true;
+    MP.rp = null;
     MP.code = mpMakeCode();
     document.getElementById('mpHostCode').textContent = MP.code;
     document.getElementById('mpHostCodeBox').style.display = 'flex';
     mpStatus('mpHostStatus', 'Создаём комнату...');
-    MP.peer = new Peer('brndk50-' + MP.code, { debug: 0 });
-    MP.peer.on('open', () => {
+    // v51: Trystero — комната «brndk51-КОД». Регистрации на сервере нет:
+    // имя комнаты и есть «адрес», любое имя свободно, коды не конфликтуют.
+    if (!mpOpenRoom('brndk51-' + MP.code)) {
       MP.connecting = false;
-      mpStatus('mpHostStatus', 'Комната готова! Отправь другу КОД: ' + MP.code);
-      sfx('fanfare');
-    });
-    MP.peer.on('connection', (c) => {
-      if (MP.conn) { try { c.close(); } catch (e) {} return; }   // второе подключение не нужно
-      MP.conn = c;
-      mpWireConn(c);
-    });
-    MP.peer.on('error', (err) => {
-      if (err && err.type === 'unavailable-id') {
-        mpStatus('mpHostStatus', 'Код занят — пробуем другой...', 'bad');
-        setTimeout(mpHost, 300);   // код совпал с чужим — берём новый
-        return;
+      mpStatus('mpHostStatus', 'Не удалось создать комнату — попробуй ещё раз', 'bad');
+      return;
+    }
+    MP.connecting = false;
+    mpStatus('mpHostStatus', 'Комната готова! Отправь другу КОД: ' + MP.code);
+    sfx('fanfare');
+    // v51: через 9 секунд проверим связь с Nostr-релеями: если ни один не
+    // отвечает — подсказываем, что проблема с интернетом (а не с кодом)
+    setTimeout(() => {
+      if (MP.side === 'h' && MP.room && !MP.linked && gamePhase === 'mp') {
+        try {
+          const socks = window.__try.getRelaySockets() || {};
+          let open = 0;
+          Object.keys(socks).forEach(k => { if (socks[k] && socks[k].readyState === 1) open++; });
+          if (open === 0) mpStatus('mpHostStatus', 'Нет связи с сигнальной сетью — проверь интернет', 'bad');
+          else mpStatus('mpHostStatus', 'Комната готова (связь: ' + open + ' ' + (open === 1 ? 'релей' : 'релеев') + '). Ждём напарника — отправь ему КОД: ' + MP.code);
+        } catch (e) {}
       }
-      mpStatus('mpHostStatus', 'Ошибка сети: ' + (err && err.type ? err.type : 'неизвестная'), 'bad');
-      MP.connecting = false;
-    });
+    }, 9000);
   }
   // ---------- ВОЙТИ В КОМНАТУ ----------
   function mpJoin(codeRaw) {
     initAudio(); sfx('select');
     const code = String(codeRaw || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
-    if (typeof Peer === 'undefined') { mpStatus('mpJoinStatus', 'PeerJS не загрузился — проверь интернет', 'bad'); return; }
+    if (window.__tryState === 'loading') { mpStatus('mpJoinStatus', 'Библиотека связи ещё загружается — попробуй через пару секунд', 'bad'); return; }
+    if (window.__tryState !== 'ok') { mpStatus('mpJoinStatus', 'Библиотека Trystero не загрузилась — проверь интернет', 'bad'); return; }
     if (code.length !== 5) { mpStatus('mpJoinStatus', 'Код из 5 символов — проверь написание', 'bad'); sfx('lose'); return; }
-    if (MP.peer) { try { MP.peer.destroy(); } catch (e) {} }
-    MP.side = 'c';
-    MP.linked = false;
-    MP.connecting = true;
-    mpStatus('mpJoinStatus', 'Подключаемся к комнате ' + code + '...');
-    MP.peer = new Peer({ debug: 0 });
-    MP.peer.on('open', () => {
-      const c = MP.peer.connect('brndk50-' + code, { reliable: true });
-      MP.conn = c;
-      mpWireConn(c);
-      // таймаут: за 12 секунд не подключились — отмена
-      setTimeout(() => {
-        if (!MP.linked && MP.connecting) {
+    mpTearDownRoom().then(() => {
+      if (MP.room) return;   // за это время открыли другую комнату — не трогаем
+      MP.side = 'c';
+      MP.linked = false;
+      MP.connecting = true;
+      MP.rp = null;
+      MP.code = code;
+      mpStatus('mpJoinStatus', 'Ищем комнату ' + code + ' в сети Nostr (до 30 с)...');
+      if (!mpOpenRoom('brndk51-' + code)) {
+        MP.connecting = false;
+        mpStatus('mpJoinStatus', 'Ошибка: не удалось войти в комнату', 'bad');
+        sfx('lose');
+        return;
+      }
+      // таймаут: хост не нашёлся за 30 секунд (поиск через релеи + WebRTC —
+      // PeerJS хватало 12 c, децентрализованный поиск может занять чуть больше)
+      MP.joinTimer = setTimeout(() => {
+        MP.joinTimer = 0;
+        if (!MP.linked && MP.connecting && MP.side === 'c') {
+          mpTearDownRoom();
           MP.connecting = false;
-          mpStatus('mpJoinStatus', 'Не удалось подключиться. Проверь код и интернет', 'bad');
+          mpStatus('mpJoinStatus', 'Комната не найдена за 30 с. Проверь код — и пусть хост создаст комнату заново', 'bad');
           sfx('lose');
         }
-      }, 12000);
+      }, 30000);
     });
-    MP.peer.on('error', (err) => {
-      MP.connecting = false;
-      mpStatus('mpJoinStatus', err && err.type === 'peer-unavailable' ? 'Комната не найдена — проверь код' : 'Ошибка сети: ' + (err && err.type || '?'), 'bad');
-      sfx('lose');
-    });
-  }
-  function mpWireConn(c) {
-    c.on('open', () => {
-      MP.linked = true;
-      MP.connecting = false;
-      sfx('fanfare');
-      // «визитка»: свой боец и эффективные статы, чтобы хост мог исполнять наши касты.
-      // ВАЖНО: в лобби unitState ещё пуст (забег не начат) — считаем статы от бойца + аксессуаров
-      const chip0 = getActive();
-      const st = unitState[chip0.id];
-      const maxHpV = st ? st.maxHp : Math.round(chip0.hp * (1 + accSum('hp')));
-      const dmgMultV = st ? (st.dmgMult || 1) : (1 + accSum('dmg'));
-      const vampV = st ? (st.vamp || 0) : accSum('vamp');
-      mpSend({
-        t: 'hi',
-        chip: selected,
-        maxHp: maxHpV,
-        dmgMult: dmgMultV,
-        vamp: vampV,
-        hpAcc: accSum('hp')
-      });
-      if (MP.side === 'c') mpStatus('mpJoinStatus', 'ПОДКЛЮЧЕНО! Ждём, пока хост начнёт забег...', 'good');
-      if (gamePhase === 'mp') mpRenderLobby();
-      if (gamePhase === 'worlds') renderWorlds();
-    });
-    c.on('data', (m) => { try { mpOnData(m); } catch (e) { console.warn('MP data error:', e); } });
-    c.on('close', () => mpHandleLeave());
-    c.on('error', () => {});
   }
   // v50: чип-дефиниция НАПАРНИКА (обычная или клон с ключом #mp при совпадении бойцов)
   function mpChipOf(key) {
@@ -16399,6 +16504,9 @@
         break;
       case 'pg': mpSend({ t: 'po', ts: m.ts }); break;   // пинг → понг
       case 'po': MP.ping = Math.max(0, Date.now() - m.ts); break;
+      case 'full':   // v51: в комнате уже играют двое — нам вежливо отказали
+        if (MP.side === 'c' && !MP.linked) { showToast('В этой комнате уже играют двое'); mpHandleLeave(); }
+        break;
       case 'leave': mpHandleLeave(); break;
     }
   }
@@ -16692,8 +16800,7 @@
     MP.on = false;
     MP.rBeam = null;
     MP.rp = null;
-    try { if (MP.conn) MP.conn.close(); } catch (e) {}
-    MP.conn = null;
+    mpTearDownRoom();   // v51: закрываем комнату Trystero (вместо conn.close() из PeerJS)
     golemFormOn = false; knightFormOn = false; titanFormOn = false;
     if (MP.savedState) { currentWorld = MP.savedState.currentWorld; runNumber = MP.savedState.runNumber; MP.savedState = null; }
     saveGame(); syncCoinLabels();
